@@ -1,91 +1,217 @@
 "use client";
 
-import React from "react";
-import { MapPin, Train, Briefcase, ArrowUpRight, Compass, Globe } from "lucide-react";
+import React, { useState } from "react";
+import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
 
-const stations = [
-  { name: "Margalla Station", city: "Islamabad", region: "North Zone", platforms: 6, code: "ISB" },
-  { name: "Lahore Junction", city: "Lahore", region: "Central Zone", platforms: 12, code: "LHR" },
-  { name: "Karachi Cantt", city: "Karachi", region: "South Zone", platforms: 10, code: "KHI" },
-  { name: "Rawalpindi Station", city: "Rawalpindi", region: "North Zone", platforms: 8, code: "RWP" },
-];
+interface CorridorStop {
+  id: string;
+  city: string;
+  station: string;
+  mapLabel: string;
+  cx: number;
+  cy: number;
+}
 
-const routes = [
-  { from: "Islamabad", to: "Lahore", duration: "4h 15m", trains: "Green Line • Subak Kharam" },
-  { from: "Lahore", to: "Karachi", duration: "16h 30m", trains: "Green Line Express" },
-  { from: "Rawalpindi", to: "Karachi", duration: "20h 45m", trains: "Tezgam • Awam Express" },
-  { from: "Lahore", to: "Multan", duration: "4h 00m", trains: "Musa Pak • Zakariya" },
-];
-
-const careers = [
-  { role: "Railway Systems Engineer", location: "Islamabad", type: "Full-time" },
-  { role: "Station Operations Lead", location: "Lahore", type: "Full-time" },
-  { role: "Distributed Database Architect", location: "Karachi / Remote", type: "Full-time" },
+const CORRIDOR_STOPS: CorridorStop[] = [
+  {
+    id: "isb-rwp",
+    city: "Islamabad / Rawalpindi",
+    station: "Margalla & Rawalpindi Station",
+    mapLabel: "Islamabad / RWP",
+    cx: 152,
+    cy: 44,
+  },
+  {
+    id: "lhr",
+    city: "Lahore",
+    station: "Lahore Junction",
+    mapLabel: "Lahore",
+    cx: 220,
+    cy: 112,
+  },
+  {
+    id: "mul",
+    city: "Multan",
+    station: "Multan Cantt",
+    mapLabel: "Multan",
+    cx: 156,
+    cy: 176,
+  },
+  {
+    id: "khi",
+    city: "Karachi",
+    station: "Karachi Cantt",
+    mapLabel: "Karachi",
+    cx: 96,
+    cy: 236,
+  },
 ];
 
 export default function NetworkSections() {
+  const [activeId, setActiveId] = useState<string | null>(null);
+
   return (
-    <div className="space-y-24 pb-16">
+    <section id="map" className="max-w-6xl mx-auto px-5 sm:px-8 py-16">
+      <div className="rounded-xl border border-zinc-800 bg-[#111113] overflow-hidden grid grid-cols-1 lg:grid-cols-2">
+        {/* Left: Copy + Interactive Stop List */}
+        <div className="p-6 sm:p-8 lg:p-10 flex flex-col justify-between gap-8">
+          <div>
+            <p className="text-xs font-medium text-zinc-500">ML-1 corridor</p>
+            <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white mt-1.5">
+              Main Line network
+            </h2>
+            <p className="text-sm text-zinc-400 mt-3 leading-relaxed max-w-md">
+              Primary reservation stops running north to south from Islamabad and
+              Rawalpindi through Lahore and Multan down to Karachi Cantt.
+            </p>
 
-      {/* Stylized Network Map */}
-      <section id="map" className="max-w-7xl mx-auto px-6">
-        <div className="rounded-3xl border border-emerald-900/40 bg-gradient-to-br from-[#04140f] to-[#020604] p-8 md:p-12 overflow-hidden relative">
-          <div className="pointer-events-none absolute -right-24 -top-24 w-96 h-96 bg-emerald-500/10 blur-[120px] rounded-full" />
+            {/* Hairline Stop List */}
+            <ul className="mt-7 divide-y divide-zinc-800/80 border-t border-b border-zinc-800/80">
+              {CORRIDOR_STOPS.map((stop, idx) => {
+                const isActive = activeId === stop.id;
+                return (
+                  <li key={stop.id}>
+                    <button
+                      type="button"
+                      onMouseEnter={() => setActiveId(stop.id)}
+                      onMouseLeave={() => setActiveId(null)}
+                      onFocus={() => setActiveId(stop.id)}
+                      onBlur={() => setActiveId(null)}
+                      onClick={() =>
+                        setActiveId((prev) => (prev === stop.id ? null : stop.id))
+                      }
+                      className={`w-full py-3 px-2 -mx-2 rounded-md flex items-center justify-between gap-4 text-left transition-colors cursor-pointer ${
+                        isActive ? "bg-zinc-900/70" : "hover:bg-zinc-900/40"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="font-mono text-xs text-zinc-500 tabular-nums w-5 shrink-0">
+                          {String(idx + 1).padStart(2, "0")}
+                        </span>
+                        <span
+                          className={`text-sm font-medium truncate transition-colors ${
+                            isActive ? "text-white" : "text-zinc-200"
+                          }`}
+                        >
+                          {stop.city}
+                        </span>
+                      </div>
+                      <span className="text-xs text-zinc-500 truncate shrink-0">
+                        {stop.station}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 items-center relative z-10">
-            <div>
-              <p className="text-xs font-bold text-emerald-400 uppercase tracking-[0.2em] flex items-center gap-2">
-                <Compass size={14} /> Network Map
-              </p>
-              <h2 className="text-3xl md:text-4xl font-bold text-white mt-2">
-                Regional Rail Corridor
-              </h2>
-              <p className="text-sm text-zinc-400 mt-4 leading-relaxed max-w-md">
-                Three regional reservation hubs—Islamabad/Rawalpindi, Lahore, and Karachi—linked seamlessly across Pakistan&apos;s main line.
-              </p>
-            </div>
-
-            {/* Minimal SVG Corridor Map */}
-            <svg viewBox="0 0 420 260" className="w-full h-auto">
-              <defs>
-                <linearGradient id="corridor" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#6EE7B7" />
-                  <stop offset="100%" stopColor="#059669" />
-                </linearGradient>
-              </defs>
-              <path
-                d="M90 45 C140 85, 220 95, 240 130 S170 205, 110 225"
-                stroke="url(#corridor)"
-                strokeWidth="3"
-                fill="none"
-                strokeDasharray="6 6"
-              />
-              {[
-                { cx: 90, cy: 45, label: "Islamabad / RWP" },
-                { cx: 240, cy: 130, label: "Lahore Junction" },
-                { cx: 185, cy: 182, label: "Multan" },
-                { cx: 110, cy: 225, label: "Karachi Cantt" },
-              ].map((node) => (
-                <g key={node.label}>
-                  <circle cx={node.cx} cy={node.cy} r="10" fill="rgba(16,185,129,0.2)" />
-                  <circle cx={node.cx} cy={node.cy} r="4.5" fill="#34D399" />
-                  <text
-                    x={node.cx + 16}
-                    y={node.cy + 4}
-                    fill="#ECFDF5"
-                    fontSize="12"
-                    fontWeight="600"
-                  >
-                    {node.label}
-                  </text>
-                </g>
-              ))}
-            </svg>
+          <div className="flex flex-wrap items-center gap-6 text-sm">
+            <Link
+              href="/map"
+              className="inline-flex items-center gap-1.5 font-medium text-white hover:text-emerald-400 transition-colors"
+            >
+              Open full rail map
+              <ArrowUpRight size={14} />
+            </Link>
+            <Link
+              href="/stations"
+              className="text-zinc-400 hover:text-white transition-colors"
+            >
+              Browse stations
+            </Link>
           </div>
         </div>
-      </section>
 
-      
-    </div>
+        {/* Right: Crisp 45° Transit Schematic */}
+        <div className="bg-[#0D0D0F] border-t lg:border-t-0 lg:border-l border-zinc-800 p-6 sm:p-8 lg:p-10 flex items-center justify-center">
+          <svg
+            viewBox="0 0 420 280"
+            className="w-full max-w-[420px] h-auto"
+            role="img"
+            aria-label="ML-1 rail corridor from Islamabad and Rawalpindi through Lahore and Multan to Karachi Cantt"
+          >
+            {/* Quiet line label */}
+            <text
+              x="166"
+              y="88"
+              fill="#52525b"
+              fontSize="10"
+              fontFamily="ui-monospace, SFMono-Regular, monospace"
+              letterSpacing="0.08em"
+            >
+              ML-1
+            </text>
+
+            {/* Primary 45° schematic spine */}
+            <path
+              d="M 152 44 L 220 112 L 156 176 L 96 236"
+              stroke="#15803D"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              fill="none"
+            />
+
+            {/* Interactive station nodes */}
+            {CORRIDOR_STOPS.map((stop) => {
+              const isActive = activeId === stop.id;
+              const isDimmed = activeId !== null && !isActive;
+
+              return (
+                <g
+                  key={stop.id}
+                  onMouseEnter={() => setActiveId(stop.id)}
+                  onMouseLeave={() => setActiveId(null)}
+                  onClick={() =>
+                    setActiveId((prev) => (prev === stop.id ? null : stop.id))
+                  }
+                  className="cursor-pointer"
+                >
+                  {/* Generous invisible hit area */}
+                  <circle cx={stop.cx} cy={stop.cy} r="18" fill="transparent" />
+
+                  {/* Station ring */}
+                  <circle
+                    cx={stop.cx}
+                    cy={stop.cy}
+                    r={isActive ? 7 : 5.5}
+                    fill={isActive ? "#22C55E" : "#0D0D0F"}
+                    stroke={isActive ? "#22C55E" : "#FAFAFA"}
+                    strokeWidth="2.5"
+                    opacity={isDimmed ? 0.45 : 1}
+                    style={{ transition: "all 150ms ease" }}
+                  />
+
+                  {/* City & station label */}
+                  <text
+                    x={stop.cx + 18}
+                    y={stop.cy - 1}
+                    fill={isActive ? "#FFFFFF" : "#E4E4E7"}
+                    fontSize="13"
+                    fontWeight="600"
+                    opacity={isDimmed ? 0.45 : 1}
+                    style={{ transition: "opacity 150ms ease" }}
+                  >
+                    {stop.mapLabel}
+                  </text>
+                  <text
+                    x={stop.cx + 18}
+                    y={stop.cy + 14}
+                    fill={isActive ? "#A1A1AA" : "#71717A"}
+                    fontSize="11"
+                    opacity={isDimmed ? 0.4 : 1}
+                    style={{ transition: "opacity 150ms ease" }}
+                  >
+                    {stop.station}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+      </div>
+    </section>
   );
 }

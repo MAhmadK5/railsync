@@ -26,3 +26,7 @@ export default function RootLayout({
     </html>
   );
 }
+export const metadata = {
+  title: "RailSync — Pakistan Railways Reservations",
+  description: "Timetable lookup and seat reservation portal for Pakistan Railways routes.",
+};

@@ -3,21 +3,15 @@
 import React, { useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import {
-  MapPin,
+  ArrowLeftRight,
+  ArrowRight,
   Calendar,
-  Search,
-  Clock,
+  Check,
   ChevronDown,
   ChevronUp,
-  ArrowRight,
-  X,
-  Armchair,
-  User,
-  CreditCard,
-  CheckCircle2,
   Printer,
-  TrainFront,
-  Building2,
+  Search,
+  X,
 } from "lucide-react";
 import { PAKISTAN_STATIONS } from "@/data/pakistanStations";
 
@@ -29,9 +23,7 @@ interface TrainResult {
   arrival_city: string;
   departure_time: string;
   arrival_time: string;
-  duration: string;
   fare: number;
-  seats_available: number;
 }
 
 interface SeatItem {
@@ -61,74 +53,32 @@ interface ConfirmedTicket {
   booked_at: string;
 }
 
-const BOGIES = [
-  { id: "B1", label: "Bogie 1", class_type: "AC Business", prefix: "A", booked: ["A2", "A5"] },
-  { id: "B2", label: "Bogie 2", class_type: "AC Standard", prefix: "B", booked: ["B3", "B7", "B8"] },
-  { id: "B3", label: "Bogie 3", class_type: "Economy", prefix: "E", booked: ["E1", "E4", "E10"] },
-];
-
-const generateSeatsForBogie = (bogie: (typeof BOGIES)[number]): SeatItem[] =>
-  Array.from({ length: 12 }, (_, idx) => {
-    const num = idx + 1;
-    const seat_no = `${bogie.prefix}${num}`;
-    return {
-      seat_no,
-      bogie: bogie.label,
-      class_type: bogie.class_type,
-      booked: bogie.booked.includes(seat_no),
-    };
-  });
-
-const generateFallbackTrains = (from: string, to: string): TrainResult[] => {
-  const dep = from || "Islamabad";
-  const arr = to || "Lahore";
-  return [
-    {
-      id: "demo-1",
-      train_name: "Green Line Express",
-      train_type: "AC Business",
-      departure_city: dep,
-      arrival_city: arr,
-      departure_time: "08:00 AM",
-      arrival_time: "12:15 PM",
-      duration: "4h 15m",
-      fare: 4500,
-      seats_available: 12,
-    },
-    {
-      id: "demo-2",
-      train_name: "Subak Kharam",
-      train_type: "Intercity",
-      departure_city: dep,
-      arrival_city: arr,
-      departure_time: "02:30 PM",
-      arrival_time: "06:45 PM",
-      duration: "4h 15m",
-      fare: 3200,
-      seats_available: 9,
-    },
-    {
-      id: "demo-3",
-      train_name: "Tezgam Night Express",
-      train_type: "Economy / Sleeper",
-      departure_city: dep,
-      arrival_city: arr,
-      departure_time: "09:45 PM",
-      arrival_time: "02:30 AM",
-      duration: "4h 45m",
-      fare: 2100,
-      seats_available: 18,
-    },
-  ];
-};
 interface SupabaseTripRow {
   trip_id: number;
   departure_time: string;
+  arrival_time: string;
   fare: number;
   train?: { train_name?: string; train_type?: string } | null;
   origin?: { station_name?: string; city?: string } | null;
   dest?: { station_name?: string; city?: string } | null;
 }
+
+const BOGIES = [
+  { id: "B1", label: "Coach 1", dbLabel: "Bogie 1", class_type: "AC Business", prefix: "A" },
+  { id: "B2", label: "Coach 2", dbLabel: "Bogie 2", class_type: "AC Standard", prefix: "B" },
+  { id: "B3", label: "Coach 3", dbLabel: "Bogie 3", class_type: "Economy", prefix: "E" },
+];
+
+const formatPgTime = (timeStr?: string) => {
+  if (!timeStr) return "—";
+  const [hStr, mStr] = timeStr.split(":");
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return timeStr;
+  const ampm = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 || 12;
+  return `${String(h12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${ampm}`;
+};
 
 export default function BookingSection() {
   const [departureCity, setDepartureCity] = useState("");
@@ -139,26 +89,44 @@ export default function BookingSection() {
 
   // Search Results
   const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [showResults, setShowResults] = useState(false);
   const [results, setResults] = useState<TrainResult[]>([]);
 
-  // Modal Flow: null | "seat" | "details" | "receipt"
+  // Modal Flow
   const [modalStep, setModalStep] = useState<"seat" | "details" | "receipt" | null>(null);
   const [selectedTrain, setSelectedTrain] = useState<TrainResult | null>(null);
   const [activeBogieId, setActiveBogieId] = useState("B1");
   const [selectedSeat, setSelectedSeat] = useState<SeatItem | null>(null);
+  const [bookedSeatKeys, setBookedSeatKeys] = useState<string[]>([]);
+  const [loadingSeats, setLoadingSeats] = useState(false);
 
   // Passenger Details
   const [fullName, setFullName] = useState("");
   const [cnic, setCnic] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState("Purchase Ticket on Arrival at Station");
+  const [paymentMethod, setPaymentMethod] = useState("Pay at station counter");
   const [bookingLoading, setBookingLoading] = useState(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [ticket, setTicket] = useState<ConfirmedTicket | null>(null);
 
   const dateInputRef = useRef<HTMLInputElement>(null);
+
+  const getTravelDateISO = () =>
+    day && month && year
+      ? `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`
+      : new Date().toISOString().split("T")[0];
+
+  const getTravelDateDisplay = () =>
+    day && month && year
+      ? `${day.padStart(2, "0")}/${month.padStart(2, "0")}/${year}`
+      : new Date().toLocaleDateString("en-GB");
+
+  const handleSwapCities = () => {
+    setDepartureCity(arrivalCity);
+    setArrivalCity(departureCity);
+  };
 
   const handleCalendarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value;
@@ -180,76 +148,82 @@ export default function BookingSection() {
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     setSearching(true);
+    setSearchError(null);
     setSelectedTrain(null);
 
-    const depQuery = departureCity.trim();
-    const arrQuery = arrivalCity.trim();
+    const depQuery = departureCity.trim().toLowerCase();
+    const arrQuery = arrivalCity.trim().toLowerCase();
 
-    try {
-      const { data, error } = await supabase
-        .from("trip")
-        .select(`
-          trip_id,
-          departure_time,
-          fare,
-          train:train_id (train_name, train_type),
-          origin:origin_id (station_name, city),
-          dest:dest_id (station_name, city)
-        `)
-        .order("departure_time", { ascending: true });
+    const { data, error } = await supabase
+      .from("trip")
+      .select(`
+        trip_id,
+        departure_time,
+        arrival_time,
+        fare,
+        train:train_id (train_name, train_type),
+        origin:origin_id (station_name, city),
+        dest:dest_id (station_name, city)
+      `)
+      .order("departure_time", { ascending: true });
 
-      if (!error && data && data.length > 0) {
-      const mapped: TrainResult[] = (data as unknown as SupabaseTripRow[])
-          .filter((t) => {
-            const matchFrom =
-              !depQuery ||
-              t.origin?.city?.toLowerCase().includes(depQuery.toLowerCase());
-            const matchTo =
-              !arrQuery ||
-              t.dest?.city?.toLowerCase().includes(arrQuery.toLowerCase());
-            return matchFrom && matchTo;
-          })
-          .map((t) => {
-            const depDate = new Date(t.departure_time);
-            const arrDate = new Date(depDate.getTime() + 4.25 * 60 * 60 * 1000);
-            return {
-              id: String(t.trip_id),
-              train_name: t.train?.train_name || "Express Train",
-              train_type: t.train?.train_type || "Express",
-              departure_city: t.origin?.city || depQuery || "Origin",
-              arrival_city: t.dest?.city || arrQuery || "Destination",
-              departure_time: depDate.toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit",
-              }),
-              arrival_time: arrDate.toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit",
-              }),
-              duration: "4h 15m",
-              fare: Number(t.fare),
-              seats_available: 12,
-            };
-          });
-
-        setResults(mapped.length > 0 ? mapped : generateFallbackTrains(depQuery, arrQuery));
-      } else {
-        setResults(generateFallbackTrains(depQuery, arrQuery));
-      }
-    } catch {
-      setResults(generateFallbackTrains(depQuery, arrQuery));
+    if (error) {
+      setSearchError(`Unable to load schedules: ${error.message}`);
+      setResults([]);
+      setSearching(false);
+      return;
     }
 
+    const mapped: TrainResult[] = ((data || []) as unknown as SupabaseTripRow[])
+      .filter((t) => {
+        const matchFrom =
+          !depQuery || t.origin?.city?.toLowerCase().includes(depQuery);
+        const matchTo =
+          !arrQuery || t.dest?.city?.toLowerCase().includes(arrQuery);
+        return matchFrom && matchTo;
+      })
+      .map((t) => ({
+        id: String(t.trip_id),
+        train_name: t.train?.train_name || "Express Train",
+        train_type: t.train?.train_type || "Express",
+        departure_city: t.origin?.city || "Origin",
+        arrival_city: t.dest?.city || "Destination",
+        departure_time: formatPgTime(t.departure_time),
+        arrival_time: formatPgTime(t.arrival_time),
+        fare: Number(t.fare),
+      }));
+
+    if (mapped.length === 0) {
+      setSearchError("No direct trains match that route. Leave cities blank to view all departures.");
+    }
+
+    setResults(mapped);
     setSearching(false);
     setShowResults(true);
   };
 
-  const openSeatModal = (train: TrainResult) => {
+  const openSeatModal = async (train: TrainResult) => {
     setSelectedTrain(train);
     setSelectedSeat(null);
     setActiveBogieId("B1");
     setBookingError(null);
     setModalStep("seat");
+    setLoadingSeats(true);
+
+    const travelDateISO = getTravelDateISO();
+    const { data } = await supabase
+      .from("booking")
+      .select("bogie_class, seat_number, status")
+      .eq("trip_id", Number(train.id))
+      .eq("travel_date", travelDateISO)
+      .eq("status", "CONFIRMED");
+
+    if (data) {
+      setBookedSeatKeys(data.map((b) => `${b.bogie_class}|${b.seat_number}`));
+    } else {
+      setBookedSeatKeys([]);
+    }
+    setLoadingSeats(false);
   };
 
   const closeModal = () => {
@@ -264,32 +238,39 @@ export default function BookingSection() {
     setBookingLoading(true);
     setBookingError(null);
 
-    let generatedId = `RS-${Math.floor(100000 + Math.random() * 900000)}`;
+    const travelDateISO = getTravelDateISO();
+    const travelDateDisplay = getTravelDateDisplay();
 
-    // Attempt live Supabase atomic booking if trip is from DB
-    if (!selectedTrain.id.startsWith("demo-")) {
-      try {
-        const { data } = await supabase.rpc("book_ticket_atomic", {
-          p_full_name: fullName,
-          p_cnic: cnic,
-          p_phone: phone,
-          p_email: email,
-          p_trip_id: Number(selectedTrain.id),
-          p_seat_id: Number(selectedSeat.seat_no.replace(/\D/g, "")) || 1,
-          p_amount: selectedTrain.fare,
-        });
-        if (data?.booking_id) {
-          generatedId = `RS-${String(data.booking_id).padStart(5, "0")}`;
-        }
-      } catch {
-        // Fallback to generated ticket ID cleanly for demo routes
-      }
+    const { data, error } = await supabase.rpc("book_ticket_atomic", {
+      p_trip_id: Number(selectedTrain.id),
+      p_full_name: fullName.trim(),
+      p_cnic: cnic.trim(),
+      p_phone: phone.trim(),
+      p_email: email.trim(),
+      p_bogie_class: selectedSeat.bogie,
+      p_seat_number: selectedSeat.seat_no,
+      p_travel_date: travelDateISO,
+      p_amount: selectedTrain.fare,
+    });
+
+    if (error) {
+      setBookingError(
+        error.code === "23505" || error.message.toLowerCase().includes("duplicate")
+          ? `Seat ${selectedSeat.seat_no} is no longer available for ${travelDateDisplay}. Choose another seat.`
+          : `Could not complete reservation: ${error.message}`
+      );
+      setBookingLoading(false);
+      return;
     }
 
-    const travelDate =
-      day && month && year
-        ? `${day}/${month}/${year}`
-        : new Date().toLocaleDateString("en-GB");
+    const generatedId = data?.booking_id
+      ? `RS-${String(data.booking_id).padStart(5, "0")}`
+      : `RS-${Math.floor(100000 + Math.random() * 900000)}`;
+
+    setBookedSeatKeys((prev) => [
+      ...prev,
+      `${selectedSeat.bogie}|${selectedSeat.seat_no}`,
+    ]);
 
     setTicket({
       booking_id: generatedId,
@@ -299,13 +280,13 @@ export default function BookingSection() {
       arrival_city: selectedTrain.arrival_city,
       departure_time: selectedTrain.departure_time,
       arrival_time: selectedTrain.arrival_time,
-      travel_date: travelDate,
+      travel_date: travelDateDisplay,
       seat_no: selectedSeat.seat_no,
       bogie: selectedSeat.bogie,
-      passenger_name: fullName,
-      cnic,
-      phone,
-      email,
+      passenger_name: fullName.trim(),
+      cnic: cnic.trim(),
+      phone: phone.trim(),
+      email: email.trim(),
       fare: selectedTrain.fare,
       payment_method: paymentMethod,
       booked_at: new Date().toLocaleString(),
@@ -315,72 +296,78 @@ export default function BookingSection() {
     setModalStep("receipt");
   };
 
-  // Opens a crisp, styled physical boarding-pass PDF view in print dialog
+  // Paper-style boarding pass optimized for clean print/PDF export
   const handlePrintTicket = () => {
     if (!ticket) return;
-    const printWindow = window.open("", "_blank", "width=850,height=650");
+    const printWindow = window.open("", "_blank", "width=860,height=620");
     if (!printWindow) return;
 
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
         <head>
-          <title>RailSync Ticket - ${ticket.booking_id}</title>
+          <title>RailSync Boarding Pass - ${ticket.booking_id}</title>
           <style>
-            * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Arial, sans-serif; }
-            body { background: #020604; color: #f4f4f5; padding: 36px; display: flex; justify-content: center; }
-            .ticket { width: 740px; border-radius: 20px; overflow: hidden; border: 1.5px solid #10b981; background: #04140f; }
-            .top { background: linear-gradient(90deg, #022c22, #065f46, #10b981); padding: 20px 28px; display: flex; justify-content: space-between; align-items: center; }
-            .brand { font-size: 22px; font-weight: 800; letter-spacing: 2px; color: #fff; }
-            .pnr { background: #020604; color: #34d399; padding: 6px 14px; border-radius: 99px; font-size: 12px; font-weight: 700; letter-spacing: 1px; }
-            .body { padding: 28px; }
-            .route { display: flex; justify-content: space-between; align-items: center; padding-bottom: 22px; border-bottom: 1.5px dashed rgba(16,185,129,0.4); }
-            .city { font-size: 24px; font-weight: 800; color: #fff; }
-            .time { font-size: 13px; color: #6ee7b7; margin-top: 4px; }
-            .mid { text-align: center; color: #10b981; font-size: 12px; font-weight: 600; }
-            .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; padding: 22px 0; border-bottom: 1.5px dashed rgba(16,185,129,0.4); }
-            .label { font-size: 10px; text-transform: uppercase; letter-spacing: 1.4px; color: #9ca3af; }
-            .val { font-size: 14px; font-weight: 700; color: #ecfdf5; margin-top: 4px; }
-            .footer { display: flex; justify-content: space-between; align-items: center; padding-top: 20px; }
-            .fare { font-size: 24px; font-weight: 800; color: #34d399; }
-            .badge { font-size: 11px; background: rgba(16,185,129,0.15); border: 1px solid #10b981; color: #6ee7b7; padding: 6px 12px; border-radius: 8px; }
-            @media print { body { background: #fff; padding: 0; } .ticket { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+            * { box-sizing: border-box; margin: 0; padding: 0; font-family: Inter, -apple-system, 'Segoe UI', Arial, sans-serif; }
+            body { background: #f4f4f5; color: #18181b; padding: 40px; display: flex; justify-content: center; }
+            .pass { width: 740px; background: #ffffff; border: 1px solid #d4d4d8; border-radius: 10px; overflow: hidden; }
+            .strip { background: #14532d; color: #fff; padding: 18px 28px; display: flex; justify-content: space-between; align-items: center; }
+            .brand { font-size: 16px; font-weight: 700; letter-spacing: 0.08em; }
+            .pnr { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px; background: rgba(255,255,255,0.14); padding: 5px 10px; border-radius: 4px; }
+            .content { padding: 28px; }
+            .route { display: flex; justify-content: space-between; align-items: flex-start; padding-bottom: 24px; border-bottom: 1px dashed #d4d4d8; }
+            .city { font-size: 26px; font-weight: 700; color: #09090b; letter-spacing: -0.02em; }
+            .meta { font-size: 13px; color: #52525b; margin-top: 4px; font-variant-numeric: tabular-nums; }
+            .line-mid { flex: 1; padding: 10px 28px 0; text-align: center; }
+            .train-label { font-size: 12px; font-weight: 600; color: #18181b; margin-bottom: 8px; }
+            .track { height: 1px; background: #a1a1aa; position: relative; }
+            .track::after { content: ""; position: absolute; right: 0; top: -3px; width: 7px; height: 7px; border-radius: 50%; background: #14532d; }
+            .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; padding: 24px 0; border-bottom: 1px dashed #d4d4d8; }
+            .label { font-size: 11px; color: #71717a; text-transform: uppercase; letter-spacing: 0.05em; }
+            .val { font-size: 14px; font-weight: 600; color: #09090b; margin-top: 4px; font-variant-numeric: tabular-nums; }
+            .footer { display: flex; justify-content: space-between; align-items: center; padding-top: 22px; }
+            .fare { font-size: 24px; font-weight: 700; color: #09090b; font-variant-numeric: tabular-nums; }
+            .note { font-size: 12px; color: #52525b; margin-top: 2px; }
+            .barcode { width: 180px; height: 42px; background: repeating-linear-gradient(90deg, #18181b 0px, #18181b 2px, transparent 2px, transparent 4px, #18181b 4px, #18181b 5px, transparent 5px, transparent 8px, #18181b 8px, #18181b 11px, transparent 11px, transparent 13px); }
+            @media print { body { background: #fff; padding: 0; } .pass { border-color: #a1a1aa; -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
           </style>
         </head>
         <body>
-          <div class="ticket">
-            <div class="top">
-              <div class="brand">RAILSYNC • PAKISTAN</div>
-              <div class="pnr">PNR: ${ticket.booking_id}</div>
+          <div class="pass">
+            <div class="strip">
+              <div class="brand">RAILSYNC PAKISTAN</div>
+              <div class="pnr">PNR ${ticket.booking_id}</div>
             </div>
-            <div class="body">
+            <div class="content">
               <div class="route">
                 <div>
                   <div class="city">${ticket.departure_city}</div>
-                  <div class="time">${ticket.departure_time} • ${ticket.travel_date}</div>
+                  <div class="meta">${ticket.departure_time} &middot; ${ticket.travel_date}</div>
                 </div>
-                <div class="mid">
-                  ${ticket.train_name}<br/>━━━━━━━ ▸
+                <div class="line-mid">
+                  <div class="train-label">${ticket.train_name} (${ticket.train_type})</div>
+                  <div class="track"></div>
                 </div>
                 <div style="text-align:right">
                   <div class="city">${ticket.arrival_city}</div>
-                  <div class="time">${ticket.arrival_time} • ${ticket.train_type}</div>
+                  <div class="meta">${ticket.arrival_time}</div>
                 </div>
               </div>
               <div class="grid">
                 <div><div class="label">Passenger</div><div class="val">${ticket.passenger_name}</div></div>
                 <div><div class="label">CNIC</div><div class="val">${ticket.cnic}</div></div>
                 <div><div class="label">Phone</div><div class="val">${ticket.phone}</div></div>
-                <div><div class="label">Bogie</div><div class="val">${ticket.bogie}</div></div>
-                <div><div class="label">Seat Number</div><div class="val" style="color:#34d399">${ticket.seat_no}</div></div>
-                <div><div class="label">Booked On</div><div class="val">${ticket.booked_at}</div></div>
+                <div><div class="label">Coach</div><div class="val">${ticket.bogie}</div></div>
+                <div><div class="label">Seat</div><div class="val" style="color:#14532d">${ticket.seat_no}</div></div>
+                <div><div class="label">Issued</div><div class="val">${ticket.booked_at}</div></div>
               </div>
               <div class="footer">
                 <div>
-                  <div class="label">Total Fare</div>
-                  <div class="fare">PKR ${ticket.fare}</div>
+                  <div class="label">Amount due at station</div>
+                  <div class="fare">PKR ${ticket.fare.toLocaleString()}</div>
+                  <div class="note">Present at booking counter 30 min prior to departure</div>
                 </div>
-                <div class="badge">${ticket.payment_method}</div>
+                <div class="barcode"></div>
               </div>
             </div>
           </div>
@@ -392,282 +379,302 @@ export default function BookingSection() {
   };
 
   const activeBogie = BOGIES.find((b) => b.id === activeBogieId) || BOGIES[0];
-  const currentBogieSeats = generateSeatsForBogie(activeBogie);
+  const currentBogieSeats: SeatItem[] = Array.from({ length: 12 }, (_, idx) => {
+    const seat_no = `${activeBogie.prefix}${idx + 1}`;
+    return {
+      seat_no,
+      bogie: activeBogie.dbLabel,
+      class_type: activeBogie.class_type,
+      booked: bookedSeatKeys.includes(`${activeBogie.dbLabel}|${seat_no}`),
+    };
+  });
+
+  // Group into 3 rows of 4 seats (2 left | aisle | 2 right)
+  const seatRows = [
+    currentBogieSeats.slice(0, 4),
+    currentBogieSeats.slice(4, 8),
+    currentBogieSeats.slice(8, 12),
+  ];
+
+  const renderSeatButton = (seat: SeatItem) => {
+    const isSelected = selectedSeat?.seat_no === seat.seat_no;
+    return (
+      <button
+        key={seat.seat_no}
+        type="button"
+        disabled={seat.booked}
+        onClick={() => setSelectedSeat(seat)}
+        className={`h-11 w-14 rounded-md border text-xs font-semibold tabular-nums transition-colors ${
+          seat.booked
+            ? "bg-zinc-900 border-zinc-800/80 text-zinc-600 line-through cursor-not-allowed"
+            : isSelected
+            ? "bg-white border-white text-zinc-950 cursor-pointer"
+            : "bg-zinc-900/60 border-zinc-700 text-zinc-200 hover:border-zinc-400 hover:bg-zinc-800 cursor-pointer"
+        }`}
+      >
+        {seat.seat_no}
+      </button>
+    );
+  };
 
   return (
-    <main id="booking" className="max-w-3xl mx-auto px-6 py-20">
-      <form onSubmit={handleSearch} className="space-y-4">
-        <datalist id="pakistan-cities">
-          {PAKISTAN_STATIONS.map((item) => (
-            <option
-              key={`${item.city}-${item.station}`}
-              value={item.city}
-              label={`${item.station} (${item.province})`}
-            />
-          ))}
-        </datalist>
+    <main id="booking" className="max-w-4xl mx-auto px-5 sm:px-6 py-16">
+      <datalist id="pakistan-cities">
+        {PAKISTAN_STATIONS.map((item) => (
+          <option
+            key={`${item.city}-${item.station}`}
+            value={item.city}
+            label={`${item.station} (${item.province})`}
+          />
+        ))}
+      </datalist>
 
-        {/* Image Banner */}
-        <div className="w-full h-24 rounded-2xl overflow-hidden border border-emerald-900/60 bg-[#040d0a]">
-          <img
-            src="https://images.unsplash.com/photo-1474487548417-781cb71495f3?auto=format&fit=crop&w=1400&q=80"
-            alt=""
-            className="w-full h-full object-cover object-center"
-          />
-        </div>
+      {/* Section Title */}
+      <div className="mb-8">
+        <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+          Book a journey
+        </h2>
+        <p className="text-sm text-zinc-400 mt-1">
+          Check live seat availability across Pakistan Railways corridors and reserve your berth.
+        </p>
+      </div>
 
-        {/* Departure */}
-        <div className="relative">
-          <MapPin
-            size={18}
-            className="absolute left-4 top-1/2 -translate-y-1/2 text-emerald-400 pointer-events-none"
-          />
-          <input
-            type="text"
-            list="pakistan-cities"
-            value={departureCity}
-            onChange={(e) => setDepartureCity(e.target.value)}
-            placeholder="Departure City (e.g., Islamabad, Layyah, Karachi)"
-            className="w-full pl-12 pr-4 py-4 rounded-2xl bg-[#040d0a] border border-emerald-900/60 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-400 focus:ring-1 focus:ring-emerald-400/30 transition-all"
-          />
-        </div>
-
-        {/* Arrival */}
-        <div className="relative">
-          <MapPin
-            size={18}
-            className="absolute left-4 top-1/2 -translate-y-1/2 text-teal-400 pointer-events-none"
-          />
-          <input
-            type="text"
-            list="pakistan-cities"
-            value={arrivalCity}
-            onChange={(e) => setArrivalCity(e.target.value)}
-            placeholder="Arrival City (e.g., Lahore, Bhakkar, Rohri)"
-            className="w-full pl-12 pr-4 py-4 rounded-2xl bg-[#040d0a] border border-emerald-900/60 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-400 focus:ring-1 focus:ring-emerald-400/30 transition-all"
-          />
-        </div>
-
-        {/* Date Bar */}
-        <div className="w-full px-4 py-2.5 rounded-2xl bg-[#040d0a] border border-emerald-900/60 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+      {/* Horizontal Transit Booking Bar */}
+      <form
+        onSubmit={handleSearch}
+        className="rounded-xl bg-[#111113] border border-zinc-800 p-3 sm:p-4 space-y-3"
+      >
+        <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-2 items-center">
+          <div className="bg-[#0A0A0B] border border-zinc-800 rounded-lg px-3.5 py-2.5 focus-within:border-zinc-500 transition-colors">
+            <label className="block text-[11px] text-zinc-500 font-medium mb-0.5">
+              From
+            </label>
             <input
               type="text"
-              inputMode="numeric"
-              maxLength={2}
-              value={day}
-              onChange={(e) => setDay(e.target.value.replace(/\D/g, ""))}
-              placeholder="DD"
-              className="w-12 py-2 rounded-lg bg-[#020604] border border-emerald-900/70 text-center text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-400 transition-all"
-            />
-            <span className="text-emerald-800 font-bold">/</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              maxLength={2}
-              value={month}
-              onChange={(e) => setMonth(e.target.value.replace(/\D/g, ""))}
-              placeholder="MM"
-              className="w-12 py-2 rounded-lg bg-[#020604] border border-emerald-900/70 text-center text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-400 transition-all"
-            />
-            <span className="text-emerald-800 font-bold">/</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              maxLength={4}
-              value={year}
-              onChange={(e) => setYear(e.target.value.replace(/\D/g, ""))}
-              placeholder="YYYY"
-              className="w-16 py-2 rounded-lg bg-[#020604] border border-emerald-900/70 text-center text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-400 transition-all"
+              list="pakistan-cities"
+              value={departureCity}
+              onChange={(e) => setDepartureCity(e.target.value)}
+              placeholder="Any departure city"
+              className="w-full bg-transparent text-sm text-white placeholder:text-zinc-600 focus:outline-none"
             />
           </div>
 
-          <div className="relative">
+          <button
+            type="button"
+            onClick={handleSwapCities}
+            aria-label="Swap departure and arrival cities"
+            className="hidden md:flex h-9 w-9 items-center justify-center rounded-full border border-zinc-800 bg-[#0A0A0B] text-zinc-400 hover:text-white hover:border-zinc-600 transition-colors cursor-pointer"
+          >
+            <ArrowLeftRight size={14} />
+          </button>
+
+          <div className="bg-[#0A0A0B] border border-zinc-800 rounded-lg px-3.5 py-2.5 focus-within:border-zinc-500 transition-colors">
+            <label className="block text-[11px] text-zinc-500 font-medium mb-0.5">
+              To
+            </label>
             <input
-              ref={dateInputRef}
-              type="date"
-              onChange={handleCalendarChange}
-              className="sr-only"
-              tabIndex={-1}
+              type="text"
+              list="pakistan-cities"
+              value={arrivalCity}
+              onChange={(e) => setArrivalCity(e.target.value)}
+              placeholder="Any destination city"
+              className="w-full bg-transparent text-sm text-white placeholder:text-zinc-600 focus:outline-none"
             />
-            <button
-              type="button"
-              onClick={openCalendar}
-              aria-label="Open calendar"
-              className="p-2.5 rounded-xl bg-emerald-950/70 border border-emerald-800/60 text-emerald-400 hover:bg-emerald-500 hover:text-[#020604] transition-all cursor-pointer"
-            >
-              <Calendar size={18} />
-            </button>
           </div>
         </div>
 
-        {/* Train-Shaped Search Button */}
-        <div className="pt-4">
+        <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
+          {/* Date Bar */}
+          <div className="flex-1 bg-[#0A0A0B] border border-zinc-800 rounded-lg px-3.5 py-2 flex items-center justify-between gap-3">
+            <div>
+              <span className="block text-[11px] text-zinc-500 font-medium mb-0.5">
+                Travel date
+              </span>
+              <div className="flex items-center gap-1.5 text-sm tabular-nums">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={2}
+                  value={day}
+                  onChange={(e) => setDay(e.target.value.replace(/\D/g, ""))}
+                  placeholder="DD"
+                  className="w-7 bg-transparent text-white placeholder:text-zinc-600 focus:outline-none text-center"
+                />
+                <span className="text-zinc-600">/</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={2}
+                  value={month}
+                  onChange={(e) => setMonth(e.target.value.replace(/\D/g, ""))}
+                  placeholder="MM"
+                  className="w-7 bg-transparent text-white placeholder:text-zinc-600 focus:outline-none text-center"
+                />
+                <span className="text-zinc-600">/</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={year}
+                  onChange={(e) => setYear(e.target.value.replace(/\D/g, ""))}
+                  placeholder="YYYY"
+                  className="w-11 bg-transparent text-white placeholder:text-zinc-600 focus:outline-none text-center"
+                />
+              </div>
+            </div>
+
+            <div>
+              <input
+                ref={dateInputRef}
+                type="date"
+                onChange={handleCalendarChange}
+                className="sr-only"
+                tabIndex={-1}
+              />
+              <button
+                type="button"
+                onClick={openCalendar}
+                aria-label="Open calendar"
+                className="p-2 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                <Calendar size={16} />
+              </button>
+            </div>
+          </div>
+
           <button
             type="submit"
             disabled={searching}
-            className="group relative w-full h-16 flex items-center justify-between px-6 sm:px-8 bg-gradient-to-r from-[#042f2e] via-emerald-600 to-emerald-400 text-[#020604] font-extrabold text-sm tracking-widest uppercase rounded-l-2xl rounded-r-[44px] border border-emerald-300/60 shadow-[0_0_30px_rgba(16,185,129,0.28)] hover:shadow-[0_0_45px_rgba(16,185,129,0.5)] transition-all cursor-pointer overflow-hidden disabled:opacity-70"
+            className="sm:w-44 h-[58px] px-5 rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
           >
-            <div className="flex items-center gap-2 z-10">
-              <span className="w-5 h-3.5 rounded-sm bg-[#022c22]/80 border border-emerald-200/30 hidden sm:block" />
-              <span className="w-5 h-3.5 rounded-sm bg-[#022c22]/80 border border-emerald-200/30 hidden sm:block" />
-              <span className="w-5 h-3.5 rounded-sm bg-[#022c22]/80 border border-emerald-200/30 hidden sm:block" />
-            </div>
-
-            <span className="z-10 flex items-center gap-2 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]">
-              <Search size={17} />
-              {searching ? "Searching..." : "Search Trains"}
-            </span>
-
-            <div className="flex items-center gap-3 z-10">
-              <span className="w-8 h-5 rounded-tr-xl rounded-bl-sm bg-[#022c22] border border-emerald-200/40" />
-              <span className="w-3 h-3 rounded-full bg-white shadow-[0_0_16px_6px_rgba(236,253,245,0.9)]" />
-            </div>
-
-            <span className="absolute top-0 left-0 right-6 h-1 bg-emerald-200/30" />
+            <Search size={15} />
+            {searching ? "Searching…" : "Find trains"}
           </button>
-
-          <div className="relative px-8 mt-1 flex items-center justify-between">
-            <div className="flex gap-3">
-              <span className="w-3.5 h-3.5 rounded-full bg-emerald-950 border-2 border-emerald-400/70" />
-              <span className="w-3.5 h-3.5 rounded-full bg-emerald-950 border-2 border-emerald-400/70" />
-            </div>
-            <div className="flex gap-3">
-              <span className="w-3.5 h-3.5 rounded-full bg-emerald-950 border-2 border-emerald-400/70" />
-              <span className="w-3.5 h-3.5 rounded-full bg-emerald-950 border-2 border-emerald-400/70" />
-            </div>
-          </div>
-          <div className="h-[2px] w-full bg-gradient-to-r from-transparent via-emerald-500/70 to-transparent mt-0.5" />
         </div>
       </form>
 
-      {/* Dropdown: Train-Shaped Timings */}
+      {searchError && (
+        <div className="mt-4 px-4 py-3 rounded-lg bg-zinc-900 border border-zinc-800 text-sm text-zinc-300">
+          {searchError}
+        </div>
+      )}
+
+      {/* Clean Timetable Results */}
       {results.length > 0 && (
-        <div className="mt-8">
+        <section className="mt-8">
           <button
             type="button"
             onClick={() => setShowResults(!showResults)}
-            className="w-full flex items-center justify-between px-4 py-3 rounded-xl bg-[#040d0a] border border-emerald-900/50 text-xs font-bold uppercase tracking-[0.18em] text-emerald-400 hover:border-emerald-500/50 transition-all cursor-pointer"
+            className="w-full flex items-center justify-between pb-3 border-b border-zinc-800 text-sm text-zinc-300 hover:text-white transition-colors cursor-pointer"
           >
-            <span className="flex items-center gap-2">
-              <Clock size={14} />
-              Available Train Timings ({results.length})
-              {day && month && year && (
-                <span className="text-zinc-500 font-normal normal-case tracking-normal">
-                  • {day}/{month}/{year}
-                </span>
-              )}
+            <span className="font-medium">
+              Available departures{" "}
+              <span className="text-zinc-500 font-normal tabular-nums ml-1">
+                ({results.length}) for {getTravelDateDisplay()}
+              </span>
             </span>
             {showResults ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </button>
 
           {showResults && (
-            <div className="mt-5 space-y-6">
+            <div className="divide-y divide-zinc-800/80 border-b border-zinc-800/80">
               {results.map((train) => (
                 <div
                   key={train.id}
                   onClick={() => openSeatModal(train)}
-                  className="group cursor-pointer transition-transform duration-200 hover:scale-[1.01]"
+                  className="group py-5 px-2 sm:px-3 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-zinc-900/40 transition-colors cursor-pointer"
                 >
-                  <div className="relative px-5 sm:px-7 py-5 rounded-l-2xl rounded-r-[48px] border bg-gradient-to-r from-[#03120d] via-[#051d15] to-[#04140f] border-emerald-900/70 group-hover:border-emerald-400 group-hover:shadow-[0_0_28px_rgba(16,185,129,0.22)] transition-all overflow-hidden">
-                    <span className="absolute top-0 left-0 right-10 h-[3px] bg-gradient-to-r from-emerald-800 via-emerald-400 to-teal-300 opacity-70" />
-
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pr-4">
-                      <div>
-                        <div className="flex items-center gap-2 mb-2">
-                          <span className="w-4 h-2.5 rounded-sm bg-emerald-400/20 border border-emerald-400/40" />
-                          <span className="w-4 h-2.5 rounded-sm bg-emerald-400/20 border border-emerald-400/40" />
-                          <span className="w-4 h-2.5 rounded-sm bg-emerald-400/20 border border-emerald-400/40" />
-                          <span className="text-[10px] font-semibold uppercase tracking-widest text-emerald-300/80 ml-1">
-                            {train.train_type}
-                          </span>
-                        </div>
-                        <h4 className="text-base sm:text-lg font-bold text-white">
-                          {train.train_name}
-                        </h4>
-                        <p className="text-xs text-emerald-400/80 mt-0.5">
-                          Click to select bogie & seat →
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-4">
-                        <div className="text-left sm:text-right">
-                          <p className="text-base font-bold text-white">{train.departure_time}</p>
-                          <p className="text-[11px] text-emerald-300/70">{train.departure_city}</p>
-                        </div>
-                        <div className="flex flex-col items-center">
-                          <span className="text-[10px] text-zinc-400">{train.duration}</span>
-                          <div className="flex items-center gap-1 text-emerald-400">
-                            <span className="w-6 h-[1px] bg-emerald-500/60" />
-                            <ArrowRight size={13} />
-                          </div>
-                        </div>
-                        <div>
-                          <p className="text-base font-bold text-white">{train.arrival_time}</p>
-                          <p className="text-[11px] text-teal-300/70">{train.arrival_city}</p>
-                        </div>
-                      </div>
-
-                      <div className="sm:text-right shrink-0">
-                        <p className="text-lg font-extrabold text-emerald-400">
-                          PKR {train.fare}
-                        </p>
-                        <p className="text-[10px] text-zinc-500 uppercase tracking-wider">
-                          Select Seat
-                        </p>
-                      </div>
+                  {/* Train info */}
+                  <div className="sm:w-56 shrink-0">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-semibold text-white">
+                        {train.train_name}
+                      </h3>
                     </div>
-
-                    <span className="hidden sm:block absolute right-3 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-emerald-100 shadow-[0_0_12px_4px_rgba(167,243,208,0.85)]" />
+                    <p className="text-xs text-zinc-500 mt-0.5 tabular-nums">
+                      {train.train_type}, Service #{train.id}
+                    </p>
                   </div>
 
-                  <div className="px-8 mt-1 flex items-center justify-between">
-                    <div className="flex gap-3">
-                      <span className="w-3 h-3 rounded-full bg-[#020604] border-2 border-emerald-500/70" />
-                      <span className="w-3 h-3 rounded-full bg-[#020604] border-2 border-emerald-500/70" />
+                  {/* Schedule */}
+                  <div className="flex-1 flex items-center gap-4 max-w-sm">
+                    <div className="tabular-nums">
+                      <p className="text-base font-semibold text-white">
+                        {train.departure_time}
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        {train.departure_city}
+                      </p>
                     </div>
-                    <div className="flex gap-3">
-                      <span className="w-3 h-3 rounded-full bg-[#020604] border-2 border-emerald-500/70" />
-                      <span className="w-3 h-3 rounded-full bg-[#020604] border-2 border-emerald-500/70" />
+                    <div className="flex-1 flex items-center gap-1.5 min-w-[48px]">
+                      <span className="flex-1 h-px bg-zinc-700" />
+                      <ArrowRight size={13} className="text-zinc-500 shrink-0" />
+                    </div>
+                    <div className="tabular-nums text-right">
+                      <p className="text-base font-semibold text-white">
+                        {train.arrival_time}
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        {train.arrival_city}
+                      </p>
                     </div>
                   </div>
-                  <div className="h-[1.5px] w-full bg-gradient-to-r from-transparent via-emerald-700/60 to-transparent mt-0.5" />
+
+                  {/* Price & Action */}
+                  <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0 sm:w-32">
+                    <p className="text-base font-semibold text-white tabular-nums">
+                      PKR {train.fare.toLocaleString()}
+                    </p>
+                    <span className="text-xs font-medium text-emerald-500 group-hover:underline">
+                      Choose seat
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>
           )}
-        </div>
+        </section>
       )}
 
-      {/* POP-OUT MODAL (Seat Selection → Passenger Details & Payment → Receipt & PDF) */}
+      {/* MODAL */}
       {modalStep && selectedTrain && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-          <div className="relative w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-3xl bg-[#03100c] border border-emerald-500/40 shadow-[0_0_60px_rgba(16,185,129,0.22)] p-6 sm:p-8">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+          <div className="relative w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 shadow-2xl p-6 sm:p-7">
             <button
               type="button"
               onClick={closeModal}
               aria-label="Close"
-              className="absolute top-5 right-5 p-2 rounded-xl bg-emerald-950/70 border border-emerald-800/50 text-zinc-300 hover:text-white hover:border-emerald-400 transition-all cursor-pointer"
+              className="absolute top-5 right-5 p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
             >
               <X size={18} />
             </button>
 
-            {/* STEP 1: BOGIES & SEAT SELECTION */}
+            {/* Step Progress Line */}
+            {modalStep !== "receipt" && (
+              <div className="flex items-center gap-3 text-xs mb-5">
+                <span className={modalStep === "seat" ? "text-white font-medium" : "text-zinc-500"}>
+                  1. Seat
+                </span>
+                <span className="w-6 h-px bg-zinc-700" />
+                <span className={modalStep === "details" ? "text-white font-medium" : "text-zinc-500"}>
+                  2. Passenger details
+                </span>
+              </div>
+            )}
+
+            {/* STEP 1: REALISTIC 2+2 COACH SEAT MAP */}
             {modalStep === "seat" && (
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-400">
-                  Step 1 of 2 • Choose Your Seat
-                </p>
-                <h3 className="text-2xl font-extrabold text-white mt-1">
+                <h3 className="text-xl font-semibold text-white">
                   {selectedTrain.train_name}
                 </h3>
-                <p className="text-xs text-zinc-400 mt-1 mb-6">
-                  {selectedTrain.departure_city} → {selectedTrain.arrival_city} •{" "}
-                  {selectedTrain.departure_time}
+                <p className="text-sm text-zinc-400 mt-0.5 mb-6 tabular-nums">
+                  {selectedTrain.departure_city} to {selectedTrain.arrival_city}, departing{" "}
+                  {selectedTrain.departure_time} on {getTravelDateDisplay()}
                 </p>
 
-                {/* Bogie Selector Tabs */}
-                <div className="grid grid-cols-3 gap-2.5 mb-6">
+                {/* Coach Underline Tabs */}
+                <div className="flex gap-5 border-b border-zinc-800 mb-6">
                   {BOGIES.map((b) => {
                     const active = b.id === activeBogieId;
                     return (
@@ -678,300 +685,311 @@ export default function BookingSection() {
                           setActiveBogieId(b.id);
                           setSelectedSeat(null);
                         }}
-                        className={`p-3 rounded-xl border text-center transition-all cursor-pointer ${
+                        className={`pb-2.5 text-left border-b-2 -mb-px transition-colors cursor-pointer ${
                           active
-                            ? "bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-[0_0_18px_rgba(16,185,129,0.2)]"
-                            : "bg-[#020604] border-emerald-900/60 text-zinc-400 hover:border-emerald-700"
+                            ? "border-white text-white"
+                            : "border-transparent text-zinc-500 hover:text-zinc-300"
                         }`}
                       >
-                        <div className="flex items-center justify-center gap-1.5 text-xs font-bold">
-                          <TrainFront size={14} />
-                          {b.label}
-                        </div>
-                        <div className="text-[10px] opacity-75 mt-0.5">{b.class_type}</div>
+                        <div className="text-sm font-medium">{b.label}</div>
+                        <div className="text-[11px] text-zinc-500">{b.class_type}</div>
                       </button>
                     );
                   })}
                 </div>
 
-                {/* Seat Grid with Seat Logos */}
-                <div className="p-5 rounded-2xl bg-[#020604] border border-emerald-900/50">
-                  <div className="flex justify-between items-center mb-4 text-[11px] text-zinc-400">
-                    <span className="font-semibold text-emerald-300">
-                      {activeBogie.label} — {activeBogie.class_type}
+                {/* Carriage Frame (2 | aisle | 2) */}
+                <div className="rounded-lg bg-[#0A0A0B] border border-zinc-800 p-5">
+                  <div className="flex items-center justify-between text-xs text-zinc-500 mb-5">
+                    <span>
+                      {loadingSeats ? "Updating seat availability…" : "Front of coach"}
                     </span>
-                    <div className="flex gap-3">
-                      <span className="flex items-center gap-1">
-                        <span className="w-2 h-2 rounded-full bg-emerald-400" /> Available
+                    <div className="flex items-center gap-4">
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-sm border border-zinc-600 bg-zinc-900" />
+                        Open
                       </span>
-                      <span className="flex items-center gap-1">
-                        <span className="w-2 h-2 rounded-full bg-zinc-700" /> Booked
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-white" />
+                        Selected
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-zinc-800" />
+                        Taken
                       </span>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-4 gap-3">
-                    {currentBogieSeats.map((seat) => {
-                      const isSelected = selectedSeat?.seat_no === seat.seat_no;
-                      return (
-                        <button
-                          key={seat.seat_no}
-                          type="button"
-                          disabled={seat.booked}
-                          onClick={() => setSelectedSeat(seat)}
-                          className={`py-3 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all ${
-                            seat.booked
-                              ? "bg-zinc-950 border-zinc-900 text-zinc-700 cursor-not-allowed"
-                              : isSelected
-                              ? "bg-gradient-to-b from-emerald-400 to-emerald-600 border-emerald-300 text-[#020604] shadow-[0_0_20px_rgba(16,185,129,0.45)] cursor-pointer scale-105"
-                              : "bg-emerald-950/30 border-emerald-900/60 text-emerald-200 hover:border-emerald-400 hover:bg-emerald-950/70 cursor-pointer"
-                          }`}
-                        >
-                          <Armchair size={20} />
-                          <span className="text-xs font-bold">{seat.seat_no}</span>
-                        </button>
-                      );
-                    })}
+                  <div className="flex flex-col items-center gap-3">
+                    {seatRows.map((row, rIdx) => (
+                      <div key={rIdx} className="flex items-center gap-2.5">
+                        {renderSeatButton(row[0])}
+                        {renderSeatButton(row[1])}
+                        <div className="w-8 text-center text-[10px] text-zinc-600 select-none">
+                          {rIdx === 1 ? "aisle" : ""}
+                        </div>
+                        {renderSeatButton(row[2])}
+                        {renderSeatButton(row[3])}
+                      </div>
+                    ))}
                   </div>
                 </div>
 
-                {/* Continue */}
                 <div className="mt-6 flex items-center justify-between gap-4">
-                  <div className="text-xs text-zinc-400">
-                    Selected:{" "}
-                    <span className="text-emerald-300 font-bold">
-                      {selectedSeat
-                        ? `${selectedSeat.bogie} • Seat ${selectedSeat.seat_no}`
-                        : "None"}
-                    </span>
+                  <div className="text-sm text-zinc-400">
+                    {selectedSeat ? (
+                      <>
+                        Selected:{" "}
+                        <span className="text-white font-medium tabular-nums">
+                          {selectedSeat.bogie}, Seat {selectedSeat.seat_no}
+                        </span>
+                      </>
+                    ) : (
+                      "Select an open seat to continue"
+                    )}
                   </div>
                   <button
                     type="button"
                     disabled={!selectedSeat}
                     onClick={() => setModalStep("details")}
-                    className="px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-emerald-300 disabled:from-zinc-900 disabled:to-zinc-900 disabled:text-zinc-600 text-[#020604] font-bold text-sm transition-all cursor-pointer disabled:cursor-not-allowed"
+                    className="px-5 py-2.5 rounded-lg bg-white hover:bg-zinc-200 disabled:bg-zinc-800 disabled:text-zinc-500 text-zinc-950 font-semibold text-sm transition-colors cursor-pointer disabled:cursor-not-allowed"
                   >
-                    Continue to Details →
+                    Continue
                   </button>
                 </div>
               </div>
             )}
 
-            {/* STEP 2: PASSENGER DETAILS + PAYMENT METHOD */}
+            {/* STEP 2: PASSENGER DETAILS */}
             {modalStep === "details" && selectedSeat && (
               <form onSubmit={handleConfirmBooking} className="space-y-4">
-                <div>
-                  <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-400">
-                    Step 2 of 2 • Passenger & Payment
-                  </p>
-                  <h3 className="text-2xl font-extrabold text-white mt-1 flex items-center gap-2">
-                    <User size={20} className="text-emerald-400" />
-                    Enter Your Details
+                <div className="mb-5">
+                  <h3 className="text-xl font-semibold text-white">
+                    Passenger details
                   </h3>
-                  <p className="text-xs text-zinc-400 mt-1">
-                    {selectedTrain.train_name} • {selectedSeat.bogie} • Seat{" "}
-                    <span className="text-emerald-300 font-bold">{selectedSeat.seat_no}</span>
+                  <p className="text-sm text-zinc-400 mt-0.5 tabular-nums">
+                    {selectedTrain.train_name}, {selectedSeat.bogie}, Seat{" "}
+                    {selectedSeat.seat_no}
                   </p>
                 </div>
 
                 {bookingError && (
-                  <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-400">
+                  <div className="p-3 rounded-lg bg-red-950/40 border border-red-900/60 text-xs text-red-300">
                     {bookingError}
                   </div>
                 )}
 
                 <div>
-                  <label className="block text-xs text-emerald-200/70 mb-1.5">Full Name</label>
+                  <label className="block text-xs text-zinc-400 mb-1.5">
+                    Full name (as on CNIC)
+                  </label>
                   <input
                     required
                     type="text"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Muhammad Ahmad Khalid"
-                    className="w-full px-4 py-2.5 rounded-xl bg-[#020604] border border-emerald-900/60 text-sm text-white focus:outline-none focus:border-emerald-400"
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#0A0A0B] border border-zinc-800 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-zinc-500"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs text-emerald-200/70 mb-1.5">CNIC</label>
+                  <label className="block text-xs text-zinc-400 mb-1.5">
+                    CNIC number
+                  </label>
                   <input
                     required
                     type="text"
                     value={cnic}
                     onChange={(e) => setCnic(e.target.value)}
                     placeholder="61101-1234567-1"
-                    className="w-full px-4 py-2.5 rounded-xl bg-[#020604] border border-emerald-900/60 text-sm text-white focus:outline-none focus:border-emerald-400"
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#0A0A0B] border border-zinc-800 text-sm text-white tabular-nums placeholder:text-zinc-600 focus:outline-none focus:border-zinc-500"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
-                    <label className="block text-xs text-emerald-200/70 mb-1.5">Phone</label>
+                    <label className="block text-xs text-zinc-400 mb-1.5">
+                      Phone
+                    </label>
                     <input
                       required
                       type="text"
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="0300-1234567"
-                      className="w-full px-4 py-2.5 rounded-xl bg-[#020604] border border-emerald-900/60 text-sm text-white focus:outline-none focus:border-emerald-400"
+                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#0A0A0B] border border-zinc-800 text-sm text-white tabular-nums placeholder:text-zinc-600 focus:outline-none focus:border-zinc-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-emerald-200/70 mb-1.5">Email</label>
+                    <label className="block text-xs text-zinc-400 mb-1.5">
+                      Email
+                    </label>
                     <input
                       required
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@example.com"
-                      className="w-full px-4 py-2.5 rounded-xl bg-[#020604] border border-emerald-900/60 text-sm text-white focus:outline-none focus:border-emerald-400"
+                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#0A0A0B] border border-zinc-800 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-zinc-500"
                     />
                   </div>
                 </div>
 
-                {/* Payment Method */}
                 <div className="pt-2">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-emerald-400 mb-2 flex items-center gap-1.5">
-                    <CreditCard size={14} /> Payment Method
-                  </label>
-                  <label className="flex items-start gap-3 p-4 rounded-xl bg-emerald-950/40 border border-emerald-400/60 cursor-pointer">
+                  <span className="block text-xs text-zinc-400 mb-2">Payment</span>
+                  <label className="flex items-start gap-3 p-3.5 rounded-lg bg-[#0A0A0B] border border-zinc-700 cursor-pointer">
                     <input
                       type="radio"
                       name="payment"
-                      checked={paymentMethod === "Purchase Ticket on Arrival at Station"}
-                      onChange={() =>
-                        setPaymentMethod("Purchase Ticket on Arrival at Station")
-                      }
-                      className="mt-1 accent-emerald-400"
+                      checked={paymentMethod === "Pay at station counter"}
+                      onChange={() => setPaymentMethod("Pay at station counter")}
+                      className="mt-1 accent-emerald-600"
                     />
                     <div>
-                      <div className="text-sm font-bold text-white flex items-center gap-2">
-                        <Building2 size={15} className="text-emerald-400" />
-                        Purchase Ticket on Arrival at Station
+                      <div className="text-sm font-medium text-white">
+                        Pay at station counter
                       </div>
-                      <p className="text-xs text-zinc-400 mt-1">
-                        Show your generated PNR / Physical Ticket PDF at the booking counter at least 30 minutes before departure to pay PKR {selectedTrain.fare}.
+                      <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
+                        Present your PNR at the counter at least 30 minutes before departure to pay PKR{" "}
+                        {selectedTrain.fare.toLocaleString()}.
                       </p>
                     </div>
                   </label>
                 </div>
 
-                <div className="pt-4 flex items-center justify-between gap-3">
+                <div className="pt-3 flex items-center justify-between gap-3">
                   <button
                     type="button"
                     onClick={() => setModalStep("seat")}
-                    className="px-4 py-3 rounded-xl bg-emerald-950/60 border border-emerald-800/50 text-xs font-semibold text-zinc-300 hover:text-white cursor-pointer"
+                    className="px-4 py-2.5 rounded-lg border border-zinc-800 text-sm text-zinc-300 hover:text-white hover:border-zinc-600 transition-colors cursor-pointer"
                   >
-                    ← Back
+                    Back
                   </button>
                   <button
                     type="submit"
                     disabled={bookingLoading}
-                    className="flex-1 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-emerald-300 text-[#020604] font-extrabold text-sm shadow-[0_0_25px_rgba(16,185,129,0.3)] transition-all cursor-pointer disabled:opacity-60"
+                    className="flex-1 py-2.5 rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 font-semibold text-sm tabular-nums transition-colors cursor-pointer disabled:opacity-60"
                   >
                     {bookingLoading
-                      ? "Generating Ticket..."
-                      : `Confirm Reservation • PKR ${selectedTrain.fare}`}
+                      ? "Confirming…"
+                      : `Reserve seat for PKR ${selectedTrain.fare.toLocaleString()}`}
                   </button>
                 </div>
               </form>
             )}
 
-            {/* STEP 3: SEXIEST RECEIPT & PRINTABLE PHYSICAL TICKET PDF */}
+            {/* STEP 3: PAPER-STYLE BOARDING PASS RECEIPT */}
             {modalStep === "receipt" && ticket && (
               <div>
-                <div className="flex items-center gap-2 text-emerald-400 text-xs font-bold uppercase tracking-[0.2em] mb-2">
-                  <CheckCircle2 size={16} /> Reservation Confirmed
+                <div className="flex items-center gap-2 text-emerald-500 text-xs font-medium mb-1">
+                  <Check size={15} />
+                  Reservation confirmed
                 </div>
-                <h3 className="text-2xl font-extrabold text-white mb-5">
-                  Your Boarding Pass & Receipt
+                <h3 className="text-xl font-semibold text-white mb-5">
+                  Boarding pass
                 </h3>
 
-                {/* Boarding Pass Card */}
-                <div className="rounded-2xl overflow-hidden border border-emerald-400/50 bg-[#020806]">
-                  <div className="bg-gradient-to-r from-[#022c22] via-emerald-700 to-emerald-500 px-5 py-3.5 flex items-center justify-between">
-                    <span className="font-extrabold tracking-widest text-sm text-white">
-                      RAILSYNC • PAKISTAN
+                {/* High-contrast physical paper ticket */}
+                <div className="rounded-lg overflow-hidden bg-white text-zinc-900 border border-zinc-300">
+                  <div className="bg-[#14532d] text-white px-5 py-3 flex items-center justify-between">
+                    <span className="text-xs font-bold tracking-[0.1em]">
+                      RAILSYNC PAKISTAN
                     </span>
-                    <span className="text-xs font-bold bg-[#020604]/80 text-emerald-300 px-3 py-1 rounded-full">
-                      PNR: {ticket.booking_id}
+                    <span className="font-mono text-xs bg-white/15 px-2.5 py-0.5 rounded tabular-nums">
+                      PNR {ticket.booking_id}
                     </span>
                   </div>
 
-                  <div className="p-5 space-y-5">
-                    <div className="flex items-center justify-between pb-4 border-b border-dashed border-emerald-800/70">
+                  <div className="p-5">
+                    <div className="flex items-start justify-between gap-3 pb-4 border-b border-dashed border-zinc-300">
                       <div>
-                        <p className="text-xl font-extrabold text-white">{ticket.departure_city}</p>
-                        <p className="text-xs text-emerald-300/80">
-                          {ticket.departure_time} • {ticket.travel_date}
+                        <p className="text-xl font-bold text-zinc-950 tracking-tight">
+                          {ticket.departure_city}
+                        </p>
+                        <p className="text-xs text-zinc-600 mt-0.5 tabular-nums">
+                          {ticket.departure_time}, {ticket.travel_date}
                         </p>
                       </div>
-                      <div className="text-center text-[10px] text-emerald-400 font-semibold">
-                        <p>{ticket.train_name}</p>
-                        <p className="tracking-widest">━━━▸</p>
+                      <div className="text-center pt-1.5 text-[11px] font-medium text-zinc-600 shrink-0">
+                        {ticket.train_name}
                       </div>
                       <div className="text-right">
-                        <p className="text-xl font-extrabold text-white">{ticket.arrival_city}</p>
-                        <p className="text-xs text-teal-300/80">{ticket.arrival_time}</p>
+                        <p className="text-xl font-bold text-zinc-950 tracking-tight">
+                          {ticket.arrival_city}
+                        </p>
+                        <p className="text-xs text-zinc-600 mt-0.5 tabular-nums">
+                          {ticket.arrival_time}
+                        </p>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs pb-4 border-b border-dashed border-emerald-800/70">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-y-4 gap-x-3 py-4 border-b border-dashed border-zinc-300 text-xs">
                       <div>
-                        <p className="text-zinc-500 uppercase text-[10px]">Passenger</p>
-                        <p className="text-white font-bold mt-0.5">{ticket.passenger_name}</p>
+                        <p className="text-zinc-500">Passenger</p>
+                        <p className="text-zinc-950 font-semibold mt-0.5">
+                          {ticket.passenger_name}
+                        </p>
                       </div>
                       <div>
-                        <p className="text-zinc-500 uppercase text-[10px]">CNIC</p>
-                        <p className="text-white font-bold mt-0.5">{ticket.cnic}</p>
+                        <p className="text-zinc-500">CNIC</p>
+                        <p className="text-zinc-950 font-semibold mt-0.5 tabular-nums">
+                          {ticket.cnic}
+                        </p>
                       </div>
                       <div>
-                        <p className="text-zinc-500 uppercase text-[10px]">Phone</p>
-                        <p className="text-white font-bold mt-0.5">{ticket.phone}</p>
+                        <p className="text-zinc-500">Phone</p>
+                        <p className="text-zinc-950 font-semibold mt-0.5 tabular-nums">
+                          {ticket.phone}
+                        </p>
                       </div>
                       <div>
-                        <p className="text-zinc-500 uppercase text-[10px]">Bogie</p>
-                        <p className="text-white font-bold mt-0.5">{ticket.bogie}</p>
+                        <p className="text-zinc-500">Coach</p>
+                        <p className="text-zinc-950 font-semibold mt-0.5">
+                          {ticket.bogie}
+                        </p>
                       </div>
                       <div>
-                        <p className="text-zinc-500 uppercase text-[10px]">Seat No.</p>
-                        <p className="text-emerald-400 font-extrabold text-sm mt-0.5">
+                        <p className="text-zinc-500">Seat</p>
+                        <p className="text-[#14532d] font-bold mt-0.5 tabular-nums">
                           {ticket.seat_no}
                         </p>
                       </div>
                       <div>
-                        <p className="text-zinc-500 uppercase text-[10px]">Payment</p>
-                        <p className="text-emerald-300 font-semibold mt-0.5">Pay on Arrival</p>
+                        <p className="text-zinc-500">Payment</p>
+                        <p className="text-zinc-950 font-semibold mt-0.5">
+                          At station
+                        </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between pt-4">
                       <div>
-                        <p className="text-[10px] uppercase text-zinc-500">Amount Due at Station</p>
-                        <p className="text-2xl font-extrabold text-emerald-400">
-                          PKR {ticket.fare}
+                        <p className="text-[11px] text-zinc-500">Amount due</p>
+                        <p className="text-xl font-bold text-zinc-950 tabular-nums">
+                          PKR {ticket.fare.toLocaleString()}
                         </p>
                       </div>
-                      <span className="text-[10px] text-emerald-200 bg-emerald-950/70 border border-emerald-500/30 px-3 py-1.5 rounded-lg">
-                        Valid Physical Boarding Pass
+                      <span className="text-[11px] text-zinc-500 tabular-nums">
+                        {ticket.booked_at}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                <div className="mt-6 flex flex-col sm:flex-row gap-3">
+                <div className="mt-5 flex flex-col sm:flex-row gap-2.5">
                   <button
                     type="button"
                     onClick={handlePrintTicket}
-                    className="flex-1 py-3.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-emerald-300 text-[#020604] font-extrabold text-sm flex items-center justify-center gap-2 shadow-[0_0_25px_rgba(16,185,129,0.3)] cursor-pointer"
+                    className="flex-1 py-2.5 rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
-                    <Printer size={16} />
-                    Download / Print Physical Ticket PDF
+                    <Printer size={15} />
+                    Print or save PDF
                   </button>
                   <button
                     type="button"
                     onClick={closeModal}
-                    className="px-5 py-3.5 rounded-xl bg-emerald-950/60 border border-emerald-800/50 text-xs font-semibold text-zinc-300 hover:text-white cursor-pointer"
+                    className="px-5 py-2.5 rounded-lg border border-zinc-800 text-sm text-zinc-300 hover:text-white hover:border-zinc-600 transition-colors cursor-pointer"
                   >
                     Done
                   </button>
