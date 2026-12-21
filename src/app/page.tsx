@@ -2,6 +2,8 @@ import Header from "@/components/Header";
 import Hero from "@/components/Hero";
 import BookingSection from "@/components/BookingSection";
 import NetworkSections from "@/components/NetworkSections";
+import TicketLookup from "@/components/TicketLookup";
+import DepartureBoard from "@/components/DepartureBoard";
 import Footer from "@/components/Footer";
 
 export default function HomePage() {
@@ -11,6 +13,8 @@ export default function HomePage() {
       <Hero />
        <NetworkSections />
       <BookingSection />
+      <TicketLookup />
+      <DepartureBoard />
       <Footer />
     </div>
   );
