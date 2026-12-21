@@ -121,6 +121,14 @@ const generateFallbackTrains = (from: string, to: string): TrainResult[] => {
     },
   ];
 };
+interface SupabaseTripRow {
+  trip_id: number;
+  departure_time: string;
+  fare: number;
+  train?: { train_name?: string; train_type?: string } | null;
+  origin?: { station_name?: string; city?: string } | null;
+  dest?: { station_name?: string; city?: string } | null;
+}
 
 export default function BookingSection() {
   const [departureCity, setDepartureCity] = useState("");
@@ -191,7 +199,7 @@ export default function BookingSection() {
         .order("departure_time", { ascending: true });
 
       if (!error && data && data.length > 0) {
-        const mapped: TrainResult[] = (data as any[])
+      const mapped: TrainResult[] = (data as unknown as SupabaseTripRow[])
           .filter((t) => {
             const matchFrom =
               !depQuery ||
